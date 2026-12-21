@@ -88,6 +88,18 @@ func TestPickDevice(t *testing.T) {
 	if err != nil || got != "DEV3" {
 		t.Fatalf("显式指定 DEV3 应成功，实际 got=%q err=%v", got, err)
 	}
+
+	// 仅有 unauthorized 设备时应给出精准授权提示
+	rUnauth := &fakeRunner{devices: []adb.Device{{Serial: "U1", State: "unauthorized"}}}
+	if _, err := pick(ctx, rUnauth, ""); err == nil || !strings.Contains(err.Error(), "unauthorized") {
+		t.Fatalf("unauthorized 应返回精准提示，实际: %v", err)
+	}
+
+	// 仅有 offline 设备时应给出插拔线提示
+	rOff := &fakeRunner{devices: []adb.Device{{Serial: "O1", State: "offline"}}}
+	if _, err := pick(ctx, rOff, ""); err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("offline 应返回精准提示，实际: %v", err)
+	}
 }
 
 func TestCmdDevicesJSON(t *testing.T) {

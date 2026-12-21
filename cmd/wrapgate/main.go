@@ -202,14 +202,25 @@ func pick(ctx context.Context, r adb.Runner, serial string) (string, error) {
 		}
 		return "", fmt.Errorf("未找到序列号为 %s 的已连接设备", serial)
 	}
-	var ready []string
+	var ready, unauthorized, offline []string
 	for _, d := range devs {
-		if d.State == "device" {
+		switch d.State {
+		case "device":
 			ready = append(ready, d.Serial)
+		case "unauthorized":
+			unauthorized = append(unauthorized, d.Serial)
+		case "offline":
+			offline = append(offline, d.Serial)
 		}
 	}
 	switch len(ready) {
 	case 0:
+		if len(unauthorized) > 0 {
+			return "", fmt.Errorf("检测到设备 (%s) 处于 unauthorized 状态：请解锁手机屏幕并在「允许 USB 调试」弹窗中点击允许", strings.Join(unauthorized, ", "))
+		}
+		if len(offline) > 0 {
+			return "", fmt.Errorf("检测到设备 (%s) 处于 offline 状态：请重新插拔数据线或重开 USB 调试后重试", strings.Join(offline, ", "))
+		}
 		return "", fmt.Errorf("未检测到已授权的在线设备。\n  排查建议:\n  1. 确认手机已开启「开发者选项 -> USB 调试」并使用数据线连接电脑\n  2. 解锁手机屏幕，在弹出的「允许 USB 调试」对话框中点击允许\n  3. 运行 `wrapgate devices` 查看当前连接状态")
 	case 1:
 		return ready[0], nil
@@ -288,7 +299,14 @@ func cmdInfo(ctx context.Context, r adb.Runner, stdout, stderr io.Writer, opts c
 
 	switch match.Level {
 	case "exact":
-		fmt.Fprintf(stdout, "compat       VERIFIED (%s, %s)\n  %s\n", match.Record.Status, match.Record.Verified, match.Record.Note)
+		label := "VERIFIED"
+		switch strings.ToLower(match.Record.Status) {
+		case "partial":
+			label = "PARTIAL"
+		case "failed", "unsupported":
+			label = "NOT SUPPORTED"
+		}
+		fmt.Fprintf(stdout, "compat       %s (%s, %s)\n  %s\n", label, match.Record.Status, match.Record.Verified, match.Record.Note)
 	case "model-kmi":
 		fmt.Fprintf(stdout, "compat       mostly verified (same model + KMI %s, different kernel build)\n  %s\n", match.Record.KMI, match.Record.Note)
 	case "model":

@@ -141,25 +141,29 @@ func Run(ctx context.Context, runner adb.Runner, info *device.Info) *Report {
 	}
 	if fixed, ver := KernelFixed(info.Kernel); fixed {
 		add("kernel patch level", Fail, "kernel %s looks patched (>= %s)", info.Kernel, ver)
+	} else if belowMinKernel(info.Kernel) {
+		add("kernel patch level", Fail, "%s is below Linux 6.5 (no splice_to_socket support)", shortKernel(info.Kernel))
 	} else {
 		add("kernel patch level", Pass, "%s (%s)", shortKernel(info.Kernel), ver)
 	}
 
 	// --- 内核编译配置门禁（读取 /proc/config.gz） ---
-	cfg, cfgErr := readConfig(ctx, runner, info.Serial)
+	// 若无法读取 /proc/config.gz，则无法确认 CONFIG_RANDSTRUCT_NONE 等硬性安全项，必须阻断。
+	rawCfg, cfgErr := readConfigRaw(ctx, runner, info.Serial)
 	if cfgErr != nil {
-		add("kernel config", Warn, "unreadable (/proc/config.gz): %v", cfgErr)
+		add("kernel config", Fail, "无法读取 /proc/config.gz (%v)；无法确认 CONFIG_RANDSTRUCT_NONE，为避免破坏内核内存拒绝继续", cfgErr)
 	} else {
 		gate := func(name, key string, want bool) {
-			v, ok := cfg[key]
+			val, ok := rawCfg[key]
 			if !ok {
 				add(name, Fail, "%s missing from config", key)
 				return
 			}
-			if v == want {
-				add(name, Pass, "%s=%v", key, v)
+			enabled := val == "y" || val == "m"
+			if enabled == want {
+				add(name, Pass, "%s=%s", key, val)
 			} else {
-				add(name, Fail, "%s=%v (need %v)", key, v, want)
+				add(name, Fail, "%s=%s (need enabled=%v)", key, val, want)
 			}
 		}
 		gate("modules enabled", "CONFIG_MODULES", true)
@@ -168,18 +172,18 @@ func Run(ctx context.Context, runner adb.Runner, info *device.Info) *Report {
 		gate("selinux develop", "CONFIG_SECURITY_SELINUX_DEVELOP", true)
 
 		// MODULE_SIG_FORCE 必须关闭；仅开启 MODULE_SIG_PROTECT 不会阻断当前链路。
-		if v, ok := cfg["CONFIG_MODULE_SIG_FORCE"]; ok && v {
+		if rawCfg["CONFIG_MODULE_SIG_FORCE"] == "y" {
 			add("module sig force", Fail, "MODULE_SIG_FORCE=y rejects the unsigned module")
 		} else {
 			add("module sig force", Pass, "signature not enforced")
 		}
 		// CONFIG_RANDSTRUCT_NONE 为硬性安全门槛：结构体随机化会导致写 selinux_state 破坏内核内存。
-		if v, ok := cfg["CONFIG_RANDSTRUCT_NONE"]; ok && v {
+		if rawCfg["CONFIG_RANDSTRUCT_NONE"] == "y" {
 			add("randstruct", Pass, "CONFIG_RANDSTRUCT_NONE=y")
 		} else {
 			add("randstruct", Fail, "randstruct not NONE: writing selinux_state is unsafe, refuse")
 		}
-		if v, ok := cfg["CONFIG_STATIC_USERMODEHELPER"]; ok && v {
+		if rawCfg["CONFIG_STATIC_USERMODEHELPER"] == "y" {
 			add("static usermodehelper", Warn, "enabled; dfroot's path override is required (worked on HyperOS)")
 		} else {
 			add("static usermodehelper", Pass, "not set")
@@ -187,12 +191,17 @@ func Run(ctx context.Context, runner adb.Runner, info *device.Info) *Report {
 	}
 
 	// --- 运行时前置条件检查 ---
-	// 兼容 kTLS 以模块加载（/proc/modules）和内核内建（CONFIG_TLS=y）两种场景。
-	if info.TLSLoaded {
+	// 精准区分 kTLS 的 4 种状态：已加载 / 内建 (=y) / 模块待加载 (=m) / 内核未编译 (not set)。
+	switch {
+	case info.TLSLoaded:
 		add("tls module", Pass, "loaded")
-	} else if cfg != nil && cfg["CONFIG_TLS"] {
+	case rawCfg != nil && rawCfg["CONFIG_TLS"] == "y":
 		add("tls module", Pass, "built-in (CONFIG_TLS=y)")
-	} else {
+	case rawCfg != nil && rawCfg["CONFIG_TLS"] == "m":
+		add("tls module", Warn, "CONFIG_TLS=m (module not preloaded; may auto-load when socket requests kTLS)")
+	case rawCfg != nil && rawCfg["CONFIG_TLS"] == "n":
+		add("tls module", Fail, "CONFIG_TLS 未启用（内核编译时未包含 kTLS，当前设备不适用）")
+	default:
 		add("tls module", Fail, "not loaded; DirtyWrap needs kTLS")
 	}
 	if info.SELinux == "Enforcing" {
@@ -229,7 +238,14 @@ func Run(ctx context.Context, runner adb.Runner, info *device.Info) *Report {
 		if len(parts) == 2 && parts[0] != "0" && parts[1] != "0" {
 			add("selinux policy", Pass, "domain->crash_dump + domain->system_lib_file present")
 		} else {
-			add("selinux policy", Fail, "required AOSP rules missing (%v)", parts)
+			var missing []string
+			if len(parts) < 1 || parts[0] == "0" {
+				missing = append(missing, "allow domain system_lib_file")
+			}
+			if len(parts) < 2 || parts[1] == "0" {
+				missing = append(missing, "allow domain crash_dump_exec")
+			}
+			add("selinux policy", Fail, "缺少必需的 AOSP 策略规则: %s", strings.Join(missing, ", "))
 		}
 	}
 	return rep
@@ -265,42 +281,58 @@ func KernelFixed(kernel string) (bool, string) {
 	return false, fmt.Sprintf("below the fixed release for the %d.%d line", maj, min)
 }
 
-// ParseKernelConfig 解析标准 Linux `/proc/config.gz` 解压后的配置文本。
-// 正确处理 `CONFIG_FOO=y/m/n` 与 `# CONFIG_FOO is not set` 两种格式。
-func ParseKernelConfig(content string) map[string]bool {
-	cfg := make(map[string]bool)
+// belowMinKernel 判断内核版本是否低于 6.5（不包含 splice_to_socket）。
+func belowMinKernel(kernel string) bool {
+	var maj, min int
+	if _, err := fmt.Sscanf(kernel, "%d.%d", &maj, &min); err != nil {
+		return false
+	}
+	return maj < 6 || (maj == 6 && min < 5)
+}
+
+// ParseKernelConfigRaw 解析标准 Linux `/proc/config.gz` 解压后的配置文本，
+// 保留原始三态值：`"y"`（内建）、`"m"`（模块）、`"n"`（未启用 / `# CONFIG_FOO is not set`）。
+func ParseKernelConfigRaw(content string) map[string]string {
+	cfg := make(map[string]string)
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		// 处理注释形式的未启用配置项：`# CONFIG_FOO is not set`
 		if strings.HasPrefix(line, "#") {
 			trimmed := strings.TrimSpace(strings.TrimPrefix(line, "#"))
 			if strings.HasSuffix(trimmed, " is not set") {
 				key := strings.TrimSpace(strings.TrimSuffix(trimmed, " is not set"))
 				if key != "" {
-					cfg[key] = false
+					cfg[key] = "n"
 				}
 			}
 			continue
 		}
 		if k, v, ok := strings.Cut(line, "="); ok {
 			switch v {
-			case "y", "m":
-				cfg[k] = true
-			case "n":
-				cfg[k] = false
+			case "y", "m", "n":
+				cfg[k] = v
 			}
 		}
 	}
 	return cfg
 }
 
-func readConfig(ctx context.Context, r adb.Runner, serial string) (map[string]bool, error) {
+// ParseKernelConfig 返回布尔形式的配置映射（兼容旧调用，`y`/`m` 为 true，`n` 为 false）。
+func ParseKernelConfig(content string) map[string]bool {
+	raw := ParseKernelConfigRaw(content)
+	cfg := make(map[string]bool, len(raw))
+	for k, v := range raw {
+		cfg[k] = v == "y" || v == "m"
+	}
+	return cfg
+}
+
+func readConfigRaw(ctx context.Context, r adb.Runner, serial string) (map[string]string, error) {
 	out, err := r.Shell(ctx, serial, "zcat /proc/config.gz 2>/dev/null")
 	if err != nil || strings.TrimSpace(out) == "" {
 		return nil, fmt.Errorf("no /proc/config.gz")
 	}
-	return ParseKernelConfig(out), nil
+	return ParseKernelConfigRaw(out), nil
 }

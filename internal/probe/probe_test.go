@@ -159,3 +159,108 @@ func TestRunBlockingFailures(t *testing.T) {
 		t.Fatalf("期望存在警告项")
 	}
 }
+
+func TestRunTLSStatesAndUnreadableConfig(t *testing.T) {
+	baseInfo := device.Info{
+		Serial:     "SER3",
+		State:      "device",
+		UID:        "2000",
+		ABI:        "arm64-v8a",
+		Kernel:     "6.12.81-android16-6",
+		KMI:        "android16-6.12",
+		SELinux:    "Enforcing",
+		BootLocked: "1",
+		BootState:  "green",
+		UserState:  "RUNNING_UNLOCKED",
+		TLSLoaded:  false,
+	}
+
+	// 1. # CONFIG_TLS is not set -> 应明确提示内核未编译 kTLS 并阻断
+	rNoTLS := &mockRunner{
+		shellFn: func(_ context.Context, _ string, cmd string) (string, error) {
+			if strings.Contains(cmd, "/proc/config.gz") {
+				return strings.Join([]string{
+					"CONFIG_MODULES=y",
+					"CONFIG_KPROBES=y",
+					"CONFIG_MODVERSIONS=y",
+					"CONFIG_SECURITY_SELINUX_DEVELOP=y",
+					"CONFIG_RANDSTRUCT_NONE=y",
+					"# CONFIG_TLS is not set",
+				}, "\n"), nil
+			}
+			return "2 2\n", nil
+		},
+	}
+	rep := Run(context.Background(), rNoTLS, &baseInfo)
+	if rep.Passed() {
+		t.Fatalf("# CONFIG_TLS is not set 应阻断通过")
+	}
+	foundNotSet := false
+	for _, c := range rep.Checks {
+		if c.Name == "tls module" && c.Severity == Fail && strings.Contains(c.Detail, "CONFIG_TLS 未启用") {
+			foundNotSet = true
+		}
+	}
+	if !foundNotSet {
+		t.Fatalf("期望 tls module 给出 CONFIG_TLS 未启用 提示，实际: %+v", rep.Checks)
+	}
+
+	// 2. CONFIG_TLS=m 且未预加载 -> 应为 WARN 而非误判为 built-in
+	rModTLS := &mockRunner{
+		shellFn: func(_ context.Context, _ string, cmd string) (string, error) {
+			if strings.Contains(cmd, "/proc/config.gz") {
+				return strings.Join([]string{
+					"CONFIG_MODULES=y",
+					"CONFIG_KPROBES=y",
+					"CONFIG_MODVERSIONS=y",
+					"CONFIG_SECURITY_SELINUX_DEVELOP=y",
+					"CONFIG_RANDSTRUCT_NONE=y",
+					"CONFIG_TLS=m",
+				}, "\n"), nil
+			}
+			return "2 2\n", nil
+		},
+	}
+	repMod := Run(context.Background(), rModTLS, &baseInfo)
+	if !repMod.Passed() {
+		t.Fatalf("CONFIG_TLS=m 不应触发阻断: %+v", repMod.Checks)
+	}
+	foundModWarn := false
+	for _, c := range repMod.Checks {
+		if c.Name == "tls module" && c.Severity == Warn && strings.Contains(c.Detail, "CONFIG_TLS=m") {
+			foundModWarn = true
+		}
+	}
+	if !foundModWarn {
+		t.Fatalf("期望 CONFIG_TLS=m 返回 WARN，实际: %+v", repMod.Checks)
+	}
+
+	// 3. /proc/config.gz 不可读 -> 必须阻断（无法确认 CONFIG_RANDSTRUCT_NONE）
+	rNoCfg := &mockRunner{
+		shellFn: func(_ context.Context, _ string, cmd string) (string, error) {
+			if strings.Contains(cmd, "/proc/config.gz") {
+				return "", nil
+			}
+			return "2 2\n", nil
+		},
+	}
+	repNoCfg := Run(context.Background(), rNoCfg, &baseInfo)
+	if repNoCfg.Passed() {
+		t.Fatalf("/proc/config.gz 不可读时应阻断")
+	}
+
+	// 4. 低于 Linux 6.5 的内核 -> kernel patch level 应为 FAIL（避免与 kernel KMI 矛盾）
+	oldKernel := baseInfo
+	oldKernel.Kernel = "6.1.100-android14-11"
+	oldKernel.KMI = "android14-6.1"
+	repOld := Run(context.Background(), rModTLS, &oldKernel)
+	foundBelow := false
+	for _, c := range repOld.Checks {
+		if c.Name == "kernel patch level" && c.Severity == Fail && strings.Contains(c.Detail, "below Linux 6.5") {
+			foundBelow = true
+		}
+	}
+	if !foundBelow {
+		t.Fatalf("低于 6.5 内核期望 kernel patch level 报 FAIL，实际: %+v", repOld.Checks)
+	}
+}
