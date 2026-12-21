@@ -56,7 +56,7 @@ func FindAssets(override string) (*Assets, error) {
 			return &Assets{AgentPath: p}, nil
 		}
 	}
-	return nil, fmt.Errorf("未找到设备端 agent 二进制 (dw_netd_root_full)，请通过 --agent、WRAPGATE_AGENT 指定或放入 ./agent 目录")
+	return nil, fmt.Errorf("未找到设备端组件 dw_netd_root_full。\n  请从 GitHub Releases 下载后任选以下一种方式放置：\n  1. 放入当前目录的 ./agent/dw_netd_root_full\n  2. 设置环境变量: export WRAPGATE_AGENT=/path/to/dw_netd_root_full\n  3. 执行时指定参数: wrapgate root --agent /path/to/dw_netd_root_full")
 }
 
 // Deploy 将 agent 推送至设备并赋予可执行权限。

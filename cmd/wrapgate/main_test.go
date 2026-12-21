@@ -30,7 +30,7 @@ func TestRunHelpAndVersion(t *testing.T) {
 	if code := run([]string{"--help"}, &out, &errBuf); code != 0 {
 		t.Fatalf("--help 应返回 0，实际 %d", code)
 	}
-	if !strings.Contains(out.String(), "wrapgate <command>") {
+	if !strings.Contains(out.String(), "新手 4 步快速上手") {
 		t.Fatalf("帮助文本缺少用法说明: %s", out.String())
 	}
 
@@ -169,7 +169,7 @@ func TestCmdInfoDoctorStatusVerify(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := cmdDoctor(ctx, r, &out, &errBuf, cliOptions{}); code != 0 || !strings.Contains(out.String(), "all gates passed") {
+	if code := cmdDoctor(ctx, r, &out, &errBuf, cliOptions{}); code != 0 || !strings.Contains(out.String(), "wrapgate root") {
 		t.Fatalf("cmdDoctor 文本输出异常: code=%d out=%s", code, out.String())
 	}
 	out.Reset()

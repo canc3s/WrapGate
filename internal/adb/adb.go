@@ -4,6 +4,7 @@ package adb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -101,6 +102,9 @@ func ParseDevicesList(out string) []Device {
 func (c *Client) List(ctx context.Context) ([]Device, error) {
 	out, err := c.run(ctx, "devices", "-l")
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, fmt.Errorf("未找到 adb 命令 (%s)。请先安装 Android Platform Tools（macOS: brew install android-platform-tools）或通过环境变量 WRAPGATE_ADB 指定路径", c.Bin)
+		}
 		return nil, fmt.Errorf("无法执行 adb devices: %w", err)
 	}
 	return ParseDevicesList(out), nil
