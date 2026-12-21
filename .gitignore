@@ -1,0 +1,21 @@
+# 编译产物与发布目录
+/wrapgate
+/wrapgate.exe
+/dist/
+/build/
+
+# 设备端预编译二进制（通过 GitHub Releases 分发，不提交至源码仓库）
+agent/dw_netd_root_full
+files/dw_netd_root_full
+
+# 测试与覆盖率文件
+*.test
+*.out
+coverage.html
+
+# 操作系统与编辑器临时文件
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

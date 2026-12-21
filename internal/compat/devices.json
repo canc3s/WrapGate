@@ -1,0 +1,24 @@
+{
+  "devices": [
+    {
+      "model": "CPH2653",
+      "device": "OP5D55L1",
+      "build": "CPH2653_16.0.7.201(EX01)",
+      "kernel": "6.6.144-android15-8-g93e223c276e7-abogki500782043-4k",
+      "kmi": "android15-6.6",
+      "status": "verified",
+      "note": "Full chain incl. stage 0 netd trigger. Final state: SELinux Permissive, u:r:su:s0 shell on 45678.",
+      "verified": "2026-12-17"
+    },
+    {
+      "model": "24129PN74C",
+      "device": "dada",
+      "build": "OS3.0.303.0.WOCCNXM",
+      "kernel": "6.6.77-android15-8-gf9a1d4bd8353-abogki440974771-4k",
+      "kmi": "android15-6.6",
+      "status": "verified",
+      "note": "HyperOS. Stage 0 netd trigger never fires (netd keeps iptables-restore resident); full falls back to the UMH rootsh path. KernelSU late-load wins: su in u:r:ksu:s0 with SELinux back to Enforcing. Per-boot only, reboot-verified.",
+      "verified": "2026-12-21"
+    }
+  ]
+}

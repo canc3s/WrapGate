@@ -1,0 +1,58 @@
+name: 设备兼容性报告 / Device Compatibility Report
+description: 提交新机型或新内核版本的实测报告，帮助扩充 devices.json 兼容性库
+title: "[Device] <机型型号> (<内核版本>)"
+labels: ["device-compat"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢贡献设备兼容性数据！请先运行 `wrapgate info` 和 `wrapgate doctor` 并粘贴输出。
+  - type: input
+    id: model
+    attributes:
+      label: 机型型号 (ro.product.model)
+      placeholder: 例如 24129PN74C / CPH2653
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备代号 (ro.product.device)
+      placeholder: 例如 dada / OP5D55L1
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: 系统版本号 (ro.build.id / ROM 版本)
+      placeholder: 例如 OS3.0.303.0.WOCCNXM
+    validations:
+      required: true
+  - type: input
+    id: kernel
+    attributes:
+      label: 完整内核版本 (uname -r)
+      placeholder: 例如 6.6.77-android15-8-gf9a1d4bd8353-abogki440974771-4k
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: 实测状态
+      options:
+        - verified（完整通过并已验证重启恢复）
+        - partial（部分通过 / 需要回退路径）
+        - failed（未通过 / 门禁阻断）
+    validations:
+      required: true
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: wrapgate info & wrapgate doctor 输出
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明（如是否重启验证 `wrapgate verify`、最终 Root 形态等）
